@@ -1,5 +1,5 @@
 const CORE_URL =
-  "https://unpkg.com/@ffmpeg/core@0.12.6/dist/umd/ffmpeg-core.js";
+  "https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/esm/ffmpeg-core.js";
 
 const FFMessageType = {
   LOAD: "LOAD",

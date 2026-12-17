@@ -66,7 +66,6 @@
 
 <script type="module">
 import { FFmpeg } from 'https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist/esm/index.js';
-import { toBlobURL } from 'https://cdn.jsdelivr.net/npm/@ffmpeg/util@0.12.1/dist/esm/index.js';
 
 const $ = id => document.getElementById(id);
 const ACCESS_PASSWORD = 'CHANGE-ME-1234'; // Change this before publishing. This is a simple shared gate, not secure authentication.
@@ -90,11 +89,11 @@ async function loadEngine(){
   ffmpeg = new FFmpeg();
   ffmpeg.on('log', ({message}) => { if(message && /error/i.test(message)) $('status').textContent=message.slice(-500); });
   ffmpeg.on('progress', ({progress}) => { if(Number.isFinite(progress)) $('bar').style.width=Math.max(0,Math.min(100,progress*100))+'%'; });
-  const coreBase='https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/umd';
+  const coreBase='https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/esm';
   await ffmpeg.load({
     classWorkerURL: new URL('./vendor/ffmpeg/worker.js', import.meta.url).href,
-    coreURL: await toBlobURL(`${coreBase}/ffmpeg-core.js`,'text/javascript'),
-    wasmURL: await toBlobURL(`${coreBase}/ffmpeg-core.wasm`,'application/wasm')
+    coreURL: `${coreBase}/ffmpeg-core.js`,
+    wasmURL: `${coreBase}/ffmpeg-core.wasm`
   });
   loaded=true;
 }
