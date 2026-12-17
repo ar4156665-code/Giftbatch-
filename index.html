@@ -103,6 +103,8 @@ $('unlock').onclick = () => {
 $('pass').addEventListener('keydown', e => { if(e.key === 'Enter') $('unlock').click(); });
 
 let ffmpeg, loaded=false, stopRequested=false, pauseRequested=false, processing=false, batchMetadata=[], metadataRequest=0;
+const ffmpegLogMessages=[];
+const MAX_FFMPEG_LOG_MESSAGES=120;
 let job=null, videoQueue=[], logoFile=null, engineProgress=0;
 let sourceURL='', logoURL='', logoAspect=1, previewAspect=16/9, previewReady=false;
 let renderFrame=0, lastRender=0, activeGesture=null;
@@ -114,6 +116,9 @@ for(const video of [sourcePreview,logoPreview]){video.muted=true;video.playsInli
 const fmt = n => (n/1024/1024).toFixed(1)+' MB';
 const clamp=(value,min,max)=>Math.max(min,Math.min(max,value));
 const DB_NAME='giftbatch-jobs', DB_STORE='jobs', JOB_ID='active';
+function capturedFfmpegLogs(){
+  return ffmpegLogMessages.length?ffmpegLogMessages.join('\n'):'(no FFmpeg log messages captured)';
+}
 async function diagnosticError(operation,error,targetName=null){
   let targetExists='N/A (operation does not target a file)';
   if(targetName){
@@ -386,7 +391,13 @@ async function loadEngine(){
   try{
     $('status').textContent='Loading video engine (first use may take a while)...';
     ffmpeg = new FFmpeg();
-    ffmpeg.on('log', ({message}) => { if(message && /error/i.test(message)) $('status').textContent=message; });
+    ffmpeg.on('log', ({message,type}) => {
+      if(!message)return;
+      ffmpegLogMessages.push(type?`${type}: ${message}`:message);
+      if(ffmpegLogMessages.length>MAX_FFMPEG_LOG_MESSAGES)
+        ffmpegLogMessages.splice(0,ffmpegLogMessages.length-MAX_FFMPEG_LOG_MESSAGES);
+      if(/error/i.test(message)) $('status').textContent=message;
+    });
     ffmpeg.on('progress', ({progress}) => {
       if(!Number.isFinite(progress))return;
       engineProgress=Math.max(0,Math.min(100,progress*100));
@@ -410,10 +421,33 @@ async function processOne(file, logo, index, settings){
     await runFfmpegStage(`writeFile("${inputName}")`,()=>ffmpeg.writeFile(inputName,inputData),inputName);
     const logoData=new Uint8Array(await logo.arrayBuffer());
     await runFfmpegStage(`writeFile("${logoName}")`,()=>ffmpeg.writeFile(logoName,logoData),logoName);
-    const filter=`[0:v]chromakey=${settings.key}:0.25:0.08,format=rgba[lg];[lg][1:v]scale2ref=w=main_w*${settings.width}:h=-1[logo][base];[base][logo]overlay=x=round(min(main_w*${settings.x},main_w-overlay_w)):y=round(min(main_h*${settings.y},main_h-overlay_h)):shortest=1[v]`;
+    const filter=`[0:v]chromakey=${settings.key}:0.25:0.08,format=rgba[lg];[lg][1:v]scale2ref=w=main_w*${settings.width}:h=-1[logo][base];[base][logo]overlay=x=round(min(main_w*${settings.x}\\,main_w-overlay_w)):y=round(min(main_h*${settings.y}\\,main_h-overlay_h)):shortest=1[v]`;
     const args=['-hide_banner','-nostdin','-stream_loop','-1','-i',logoName,'-i',inputName,'-filter_complex',filter,'-map','[v]','-map','1:a?','-c:v','libx264','-preset','ultrafast','-crf',String(settings.quality),'-pix_fmt','yuv420p','-c:a','copy','-shortest',outputName];
-    await runFfmpegStage(`exec("${outputName}")`,()=>ffmpeg.exec(args),outputName);
-    const data=await runFfmpegStage(`readFile("${outputName}")`,()=>ffmpeg.readFile(outputName),outputName);
+    const outputArgument=args[args.length-1];
+    if(outputArgument!==outputName)
+      throw new Error(`FFmpeg output argument "${outputArgument}" does not match expected output filename "${outputName}".`);
+    ffmpegLogMessages.length=0;
+    let exitCode;
+    try{
+      exitCode=await runFfmpegStage(`exec("${outputArgument}")`,()=>ffmpeg.exec(args),outputArgument);
+    }catch(error){
+      throw new Error(
+        `${error?.message||String(error)}\nFFmpeg logs/stderr:\n${capturedFfmpegLogs()}`,
+        {cause:error}
+      );
+    }
+    const outputFiles=await runFfmpegStage(
+      `listDir("/") after exec("${outputArgument}")`,
+      ()=>ffmpeg.listDir('/')
+    );
+    const outputExists=outputFiles.some(entry=>entry.name===outputArgument);
+    if(exitCode!==0||!outputExists){
+      const result=exitCode===0?'returned exit code 0 but did not create the output file':`returned exit code ${exitCode}`;
+      throw new Error(
+        `FFmpeg encoding failed: ${result}.\nFFmpeg output argument: "${outputArgument}"\nExpected output filename: "${outputName}"\nOutput file exists: ${outputExists?'yes':'no'}\nFFmpeg logs/stderr:\n${capturedFfmpegLogs()}`
+      );
+    }
+    const data=await runFfmpegStage(`readFile("${outputArgument}")`,()=>ffmpeg.readFile(outputArgument),outputArgument);
     const record={index,name:file.name,outputName,blob:new Blob([data],{type:'video/mp4'})};
     const previousCompleted=job.completed,previousIndex=job.nextIndex;
     job.completed=[...previousCompleted,record];job.nextIndex=index+1;job.currentIndex=null;job.status='running';
