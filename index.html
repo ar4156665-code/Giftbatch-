@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#090b12">
+<title>GiftBatch — Video Logo Maker</title>
+<style>
+:root{color-scheme:dark;--bg:#090b12;--panel:#111522;--line:#252d40;--muted:#9ba6bd;--purple:#8b5cf6;--blue:#38bdf8}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 80% 0%,#211744 0,transparent 36%),var(--bg);color:#f7f8fc;font:15px system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+.wrap{max-width:920px;margin:auto;padding:24px 16px 56px}.brand{display:flex;align-items:center;gap:12px;margin:8px 0 24px}.mark{width:44px;height:44px;border-radius:14px;background:linear-gradient(135deg,var(--purple),var(--blue));display:grid;place-items:center;font-weight:900;font-size:19px;box-shadow:0 0 28px #8b5cf655}.brand h1{font-size:22px;margin:0}.brand p{margin:2px 0 0;color:var(--muted);font-size:12px}
+.card{background:#111522ed;border:1px solid var(--line);border-radius:18px;padding:18px;margin:14px 0;box-shadow:0 12px 35px #0003}.hero h2{font-size:25px;margin:0 0 8px}.muted{color:var(--muted);line-height:1.5}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.drop{border:1px dashed #48516a;border-radius:14px;padding:18px;text-align:center;min-height:130px;display:flex;flex-direction:column;justify-content:center;gap:8px}.drop strong{font-size:15px}.drop input{max-width:100%;font-size:12px}.field{display:flex;flex-direction:column;gap:7px;margin:10px 0}.field label{color:#cbd3e4;font-size:13px}.field input{background:#090e19;border:1px solid var(--line);border-radius:10px;padding:12px;color:white;min-width:0}.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.btn{border:0;border-radius:11px;padding:12px 17px;font-weight:750;color:white;background:linear-gradient(110deg,var(--purple),#5968ed);cursor:pointer}.btn.secondary{background:#222a3b;border:1px solid #39445d}.btn:disabled{opacity:.45;cursor:not-allowed}.status{font-size:13px;color:var(--muted);white-space:pre-wrap}.progress{height:9px;background:#252d40;border-radius:20px;overflow:hidden;margin:10px 0}.bar{height:100%;width:0;background:linear-gradient(90deg,var(--purple),var(--blue));transition:width .2s}.filelist{max-height:220px;overflow:auto;font-size:13px;color:#cbd3e4}.fileitem{padding:7px 2px;border-bottom:1px solid #222a38;display:flex;justify-content:space-between;gap:8px}.good{color:#6ee7b7}.bad{color:#fca5a5}.warning{border-left:3px solid #fbbf24;padding:10px 12px;background:#2b2414;border-radius:8px;color:#f5d99b;font-size:13px;line-height:1.5}.small{font-size:12px;color:var(--muted)}.hidden{display:none!important}
+@media(max-width:620px){.grid{grid-template-columns:1fr}.wrap{padding:16px 12px 40px}.hero h2{font-size:21px}}
+</style>
+</head>
+<body>
+<div id="lock" class="wrap">
+  <div class="brand"><div class="mark">GB</div><div><h1>GiftBatch</h1><p>Chat Beyond Limits · Video Logo Maker</p></div></div>
+  <div class="card">
+    <h2>Private access</h2>
+    <p class="muted">Enter the shared access password to open the tool.</p>
+    <div class="field"><label for="pass">Access password</label><input id="pass" type="password" autocomplete="current-password" placeholder="Enter password"></div>
+    <button class="btn" id="unlock">Open GiftBatch</button>
+    <p class="small" id="lockmsg"></p>
+  </div>
+</div>
+
+<main id="app" class="wrap hidden">
+  <div class="brand"><div class="mark">GB</div><div><h1>GiftBatch</h1><p>Batch video logo maker</p></div></div>
+  <section class="card hero">
+    <h2>Put your logo on every video.</h2>
+    <p class="muted">Runs in this browser. Your videos are processed on the device and are not uploaded to a processing server.</p>
+    <div class="warning"><b>Phone limitation:</b> Browser-based FFmpeg can use a lot of RAM and battery. Process one video at a time; keep this tab open and the phone awake. Very large batches may stop if Android closes the browser.</div>
+  </section>
+
+  <section class="card">
+    <h3>1. Choose files</h3>
+    <div class="grid">
+      <div class="drop"><strong>Logo video</strong><span class="small">MP4 with green background</span><input id="logo" type="file" accept="video/mp4,video/*"></div>
+      <div class="drop"><strong>Input videos</strong><span class="small">Select multiple MP4 files</span><input id="videos" type="file" accept="video/mp4,.mp4" multiple></div>
+    </div>
+    <p class="small" id="selection">No files selected.</p>
+  </section>
+
+  <section class="card">
+    <h3>2. Logo placement</h3>
+    <div class="grid">
+      <div class="field"><label for="size">Logo width (% of video)</label><input id="size" type="number" min="5" max="50" value="22"></div>
+      <div class="field"><label for="top">Top margin (% of video)</label><input id="top" type="number" min="0" max="40" value="8"></div>
+      <div class="field"><label for="right">Right margin (% of video)</label><input id="right" type="number" min="0" max="40" value="5"></div>
+      <div class="field"><label for="key">Green-screen colour</label><input id="key" type="text" value="0x00FF00"></div>
+    </div>
+    <p class="small">Default settings match your requested layout: 22% size, top-right, 8% top and 5% right margin.</p>
+  </section>
+
+  <section class="card">
+    <h3>3. Process batch</h3>
+    <div class="row"><button class="btn" id="start">Start processing</button><button class="btn secondary" id="stop" disabled>Stop after current video</button></div>
+    <div class="progress"><div class="bar" id="bar"></div></div>
+    <div class="status" id="status">Choose a logo and videos to begin.</div>
+    <div class="filelist" id="filelist"></div>
+    <div class="row" style="margin-top:14px"><span class="small">Each finished video downloads separately to avoid filling phone memory.</span></div>
+  </section>
+  <p class="small">Quality note: overlaying a logo requires video re-encoding, so mathematically lossless quality cannot be guaranteed. This tool keeps the source frame size and frame rate and uses high-quality H.264 encoding; audio is copied without re-encoding where supported.</p>
+</main>
+
+<script type="module">
+import { FFmpeg } from 'https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist/esm/index.js';
+import { toBlobURL } from 'https://cdn.jsdelivr.net/npm/@ffmpeg/util@0.12.1/dist/esm/index.js';
+
+const $ = id => document.getElementById(id);
+const ACCESS_PASSWORD = 'CHANGE-ME-1234'; // Change this before publishing. This is a simple shared gate, not secure authentication.
+$('unlock').onclick = () => {
+  if ($('pass').value === ACCESS_PASSWORD) { $('lock').classList.add('hidden'); $('app').classList.remove('hidden'); }
+  else $('lockmsg').textContent = 'Incorrect password.';
+};
+$('pass').addEventListener('keydown', e => { if(e.key === 'Enter') $('unlock').click(); });
+
+let ffmpeg, loaded=false, stopRequested=false, completed=0;
+const fmt = n => (n/1024/1024).toFixed(1)+' MB';
+$('videos').onchange = () => {
+  const files = [...$('videos').files];
+  $('selection').textContent = `${files.length} videos selected · ${files.reduce((a,f)=>a+f.size,0)/1024/1024|0} MB total`;
+};
+$('stop').onclick = () => { stopRequested=true; $('stop').disabled=true; $('status').textContent='Will stop after the current video finishes.'; };
+
+async function loadEngine(){
+  if(loaded) return;
+  $('status').textContent='Loading video engine (first use may take a while)...';
+  ffmpeg = new FFmpeg();
+  ffmpeg.on('log', ({message}) => { if(message && /error/i.test(message)) $('status').textContent=message.slice(-500); });
+  ffmpeg.on('progress', ({progress}) => { if(Number.isFinite(progress)) $('bar').style.width=Math.max(0,Math.min(100,progress*100))+'%'; });
+  const coreBase='https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/umd';
+  await ffmpeg.load({
+    coreURL: await toBlobURL(`${coreBase}/ffmpeg-core.js`,'text/javascript'),
+    wasmURL: await toBlobURL(`${coreBase}/ffmpeg-core.wasm`,'application/wasm')
+  });
+  loaded=true;
+}
+function safeName(name){ return name.replace(/[^\p{L}\p{N}._ -]/gu,'_').slice(0,140) || 'video.mp4'; }
+async function processOne(file, logoFile, index, total, settings){
+  const inputName=`input_${index}.mp4`, logoName='logo_source.mp4', outputName=`result_${String(index+1).padStart(3,'0')}_${safeName(file.name)}`;
+  await ffmpeg.writeFile(inputName, new Uint8Array(await file.arrayBuffer()));
+  if(index===0) await ffmpeg.writeFile(logoName, new Uint8Array(await logoFile.arrayBuffer()));
+  const filter=`[1:v]chromakey=${settings.key}:0.25:0.08,format=rgba[lg];[lg][0:v]scale2ref=w=main_w*${settings.size/100}:h=-1[logo][base];[base][logo]overlay=x=W-w-W*${settings.right/100}:y=H*${settings.top/100}:shortest=1[v]`;
+  const args=['-hide_banner','-nostdin','-stream_loop','-1','-i',logoName,'-i',inputName,'-filter_complex',filter,'-map','[v]','-map','1:a?','-c:v','libx264','-preset','ultrafast','-crf','18','-pix_fmt','yuv420p','-c:a','copy','-shortest',outputName];
+  // Input order above is logo then source, so filter labels refer to [0:v]=logo and [1:v]=source.
+  const corrected=`[0:v]chromakey=${settings.key}:0.25:0.08,format=rgba[lg];[lg][1:v]scale2ref=w=main_w*${settings.size/100}:h=-1[logo][base];[base][logo]overlay=x=W-w-W*${settings.right/100}:y=H*${settings.top/100}:shortest=1[v]`;
+  args[args.indexOf(filter)] = corrected;
+  args.splice(args.indexOf('1:a?'),1,'1:a?');
+  await ffmpeg.exec(args);
+  const data=await ffmpeg.readFile(outputName);
+  const blob = new Blob([data.buffer], {type:'video/mp4'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href=url; a.download=outputName; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url), 60000);
+  await ffmpeg.deleteFile(inputName); await ffmpeg.deleteFile(outputName);
+  completed++;
+  $('filelist').insertAdjacentHTML('beforeend',`<div class="fileitem"><span>${index+1}/${total} · ${file.name.replace(/[&<>"]/g,'')}</span><b class="good">Downloaded</b></div>`);
+}
+$('start').onclick = async () => {
+  const logo=$('logo').files[0], files=[...$('videos').files];
+  if(!logo || !files.length){$('status').textContent='Please choose one logo video and at least one input video.';return;}
+  const settings={size:Number($('size').value),top:Number($('top').value),right:Number($('right').value),key:$('key').value.trim()};
+  if(!settings.key || ![settings.size,settings.top,settings.right].every(Number.isFinite) || settings.size<5 || settings.size>50 || settings.top<0 || settings.top>40 || settings.right<0 || settings.right>40){$('status').textContent='Check the logo settings. Values are outside allowed ranges.';return;}
+  $('start').disabled=true; $('stop').disabled=false; stopRequested=false; completed=0; $('filelist').innerHTML='';
+  try{
+    await loadEngine();
+    for(let i=0;i<files.length;i++){
+      if(stopRequested) break;
+      $('status').textContent=`Processing ${i+1} of ${files.length}: ${files[i].name}`;
+      $('bar').style.width='0%';
+      await processOne(files[i],logo,i,files.length,settings);
+    }
+    $('status').textContent=`Finished: ${completed} of ${files.length} videos downloaded.${stopRequested?' Stopped by request.':''}`;
+   
+  }catch(err){$('status').textContent='Processing error: '+(err?.message||String(err))+'\nTry fewer/smaller videos or another browser.';}
+  finally{$('start').disabled=false;$('stop').disabled=true;}
+};
+// Each completed video is downloaded immediately to avoid keeping an entire batch in phone memory.</script>
+</body>
+</html>
