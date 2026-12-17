@@ -102,7 +102,7 @@ $('unlock').onclick = () => {
 };
 $('pass').addEventListener('keydown', e => { if(e.key === 'Enter') $('unlock').click(); });
 
-let ffmpeg, loaded=false, stopRequested=false, pauseRequested=false, processing=false, batchMetadata=[], metadataRequest=0;
+let ffmpeg, loaded=false, logoLoaded=false, stopRequested=false, pauseRequested=false, processing=false, batchMetadata=[], metadataRequest=0;
 const ffmpegLogMessages=[];
 const MAX_FFMPEG_LOG_MESSAGES=120;
 let job=null, videoQueue=[], logoFile=null, engineProgress=0;
@@ -413,14 +413,18 @@ async function loadEngine(){
   }catch(error){throw await diagnosticError('loadEngine()',error);}
 }
 function safeName(name){ return name.replace(/[^\p{L}\p{N}._ -]/gu,'_').slice(0,140) || 'video.mp4'; }
-async function processOne(file, logo, index, settings){
+async function prepareLogo(logo){
+  if(logoLoaded)return;
+  const logoData=new Uint8Array(await logo.arrayBuffer());
+  await runFfmpegStage('writeFile("logo_source.mp4")',()=>ffmpeg.writeFile('logo_source.mp4',logoData),'logo_source.mp4');
+  logoLoaded=true;
+}
+async function processOne(file, index, settings){
   const inputName=`input_${index}.mp4`, logoName='logo_source.mp4', outputName=`result_${String(index+1).padStart(3,'0')}_${safeName(file.name)}`;
   let processingError=null;
   try{
     const inputData=new Uint8Array(await file.arrayBuffer());
     await runFfmpegStage(`writeFile("${inputName}")`,()=>ffmpeg.writeFile(inputName,inputData),inputName);
-    const logoData=new Uint8Array(await logo.arrayBuffer());
-    await runFfmpegStage(`writeFile("${logoName}")`,()=>ffmpeg.writeFile(logoName,logoData),logoName);
     const filter=`[0:v]chromakey=${settings.key}:0.25:0.08,format=rgba[lg];[lg][1:v]scale2ref=w=main_w*${settings.width}:h=-1[logo][base];[base][logo]overlay=x=round(min(main_w*${settings.x}\\,main_w-overlay_w)):y=round(min(main_h*${settings.y}\\,main_h-overlay_h)):shortest=1[v]`;
     const args=['-hide_banner','-nostdin','-stream_loop','-1','-i',logoName,'-i',inputName,'-filter_complex',filter,'-map','[v]','-map','1:a?','-c:v','libx264','-preset','ultrafast','-crf',String(settings.quality),'-pix_fmt','yuv420p','-c:a','copy','-shortest',outputName];
     const outputArgument=args[args.length-1];
@@ -508,7 +512,8 @@ async function runBatch(){
         break;
       }
       $('status').textContent=`Processing video ${index+1} of ${job.queue.length}: ${file.name}`;
-      await processOne(file,job.logo,index,job.settings);
+      await prepareLogo(job.logo);
+      await processOne(file,index,job.settings);
       completed.add(index);
     }
     if(job.nextIndex>=job.queue.length){
@@ -531,6 +536,7 @@ async function runBatch(){
         const files=await runFfmpegStage('final cleanup listDir("/")',()=>ffmpeg.listDir('/'));
         if(files.some(entry=>entry.name==='logo_source.mp4'))
           await runFfmpegStage('final cleanup deleteFile("logo_source.mp4")',()=>ffmpeg.deleteFile('logo_source.mp4'),'logo_source.mp4');
+        logoLoaded=false;
       }catch(err){
         $('status').textContent+=`\nCleanup error:\n${err?.message||String(err)}`;
       }
