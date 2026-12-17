@@ -27,6 +27,19 @@ const ERROR_IMPORT_FAILURE = new Error("failed to import ffmpeg-core.js");
 
 let ffmpeg;
 
+const runFilesystemOperation = (stage, operation) => {
+  try {
+    return operation();
+  } catch (error) {
+    const message = error?.message || String(error);
+    const stack = error?.stack || "(unavailable)";
+    throw new Error(
+      `Operation: ${stage}\nError: ${message}\nStack:\n${stack}`,
+      { cause: error }
+    );
+  }
+};
+
 const load = async ({
   coreURL: _coreURL,
   wasmURL: _wasmURL,
@@ -75,52 +88,70 @@ const exec = ({ args, timeout = -1 }) => {
 };
 
 const writeFile = ({ path, data }) => {
-  ffmpeg.FS.writeFile(path, data);
+  runFilesystemOperation(`FS.writeFile("${path}")`, () =>
+    ffmpeg.FS.writeFile(path, data)
+  );
   return true;
 };
 
 const readFile = ({ path, encoding }) =>
-  ffmpeg.FS.readFile(path, { encoding });
+  runFilesystemOperation(`FS.readFile("${path}")`, () =>
+    ffmpeg.FS.readFile(path, { encoding })
+  );
 
 const deleteFile = ({ path }) => {
-  ffmpeg.FS.unlink(path);
+  runFilesystemOperation(`FS.unlink("${path}")`, () => ffmpeg.FS.unlink(path));
   return true;
 };
 
 const rename = ({ oldPath, newPath }) => {
-  ffmpeg.FS.rename(oldPath, newPath);
+  runFilesystemOperation(`FS.rename("${oldPath}" -> "${newPath}")`, () =>
+    ffmpeg.FS.rename(oldPath, newPath)
+  );
   return true;
 };
 
 const createDir = ({ path }) => {
-  ffmpeg.FS.mkdir(path);
+  runFilesystemOperation(`FS.mkdir("${path}")`, () => ffmpeg.FS.mkdir(path));
   return true;
 };
 
 const listDir = ({ path }) => {
-  const names = ffmpeg.FS.readdir(path);
+  const names = runFilesystemOperation(`FS.readdir("${path}")`, () =>
+    ffmpeg.FS.readdir(path)
+  );
   const nodes = [];
   for (const name of names) {
-    const stat = ffmpeg.FS.stat(`${path}/${name}`);
-    nodes.push({ name, isDir: ffmpeg.FS.isDir(stat.mode) });
+    const entryPath = `${path}/${name}`;
+    const stat = runFilesystemOperation(`FS.stat("${entryPath}")`, () =>
+      ffmpeg.FS.stat(entryPath)
+    );
+    const isDir = runFilesystemOperation(`FS.isDir("${entryPath}")`, () =>
+      ffmpeg.FS.isDir(stat.mode)
+    );
+    nodes.push({ name, isDir });
   }
   return nodes;
 };
 
 const deleteDir = ({ path }) => {
-  ffmpeg.FS.rmdir(path);
+  runFilesystemOperation(`FS.rmdir("${path}")`, () => ffmpeg.FS.rmdir(path));
   return true;
 };
 
 const mount = ({ fsType, options, mountPoint }) => {
   const fs = ffmpeg.FS.filesystems[fsType];
   if (!fs) return false;
-  ffmpeg.FS.mount(fs, options, mountPoint);
+  runFilesystemOperation(`FS.mount("${mountPoint}")`, () =>
+    ffmpeg.FS.mount(fs, options, mountPoint)
+  );
   return true;
 };
 
 const unmount = ({ mountPoint }) => {
-  ffmpeg.FS.unmount(mountPoint);
+  runFilesystemOperation(`FS.unmount("${mountPoint}")`, () =>
+    ffmpeg.FS.unmount(mountPoint)
+  );
   return true;
 };
 
@@ -168,10 +199,12 @@ self.onmessage = async ({ data: { id, type, data: _data } }) => {
         throw ERROR_UNKNOWN_MESSAGE_TYPE;
     }
   } catch (e) {
+    const message = e?.message || String(e);
+    const stack = e?.stack || "(unavailable)";
     self.postMessage({
       id,
       type: FFMessageType.ERROR,
-      data: e.toString()
+      data: `${message}\nWorker stack:\n${stack}`
     });
     return;
   }
