@@ -114,6 +114,26 @@ for(const video of [sourcePreview,logoPreview]){video.muted=true;video.playsInli
 const fmt = n => (n/1024/1024).toFixed(1)+' MB';
 const clamp=(value,min,max)=>Math.max(min,Math.min(max,value));
 const DB_NAME='giftbatch-jobs', DB_STORE='jobs', JOB_ID='active';
+async function diagnosticError(operation,error,targetName=null){
+  let targetExists='N/A (operation does not target a file)';
+  if(targetName){
+    if(!loaded||!ffmpeg)targetExists='unknown (FFmpeg is not loaded)';
+    else{
+      try{
+        const files=await ffmpeg.listDir('/');
+        targetExists=files.some(entry=>entry.name===targetName)?'yes':'no';
+      }catch(checkError){
+        targetExists=`unknown (could not inspect: ${checkError?.message||String(checkError)})`;
+      }
+    }
+  }
+  const message=error?.message||String(error);
+  const stack=error?.stack||'(unavailable)';
+  return new Error(
+    `Operation: ${operation}\nError: ${message}\nStack:\n${stack}\nFFmpeg loaded: ${loaded?'yes':'no'}\nTarget file already exists: ${targetExists}`,
+    {cause:error}
+  );
+}
 function openJobDatabase(){
   return new Promise((resolve,reject)=>{
     const request=indexedDB.open(DB_NAME,1);
@@ -132,15 +152,17 @@ async function readSavedJob(){
 }
 async function saveJob(){
   if(!job)return;
-  job.updatedAt=Date.now();
-  const db=await openJobDatabase();
-  return new Promise((resolve,reject)=>{
-    const transaction=db.transaction(DB_STORE,'readwrite');
-    transaction.objectStore(DB_STORE).put(job);
-    transaction.oncomplete=()=>{db.close();resolve();};
-    transaction.onerror=()=>{db.close();reject(transaction.error||new Error('Could not save batch progress.'));};
-    transaction.onabort=()=>{db.close();reject(transaction.error||new Error('Saving batch progress was aborted.'));};
-  });
+  try{
+    job.updatedAt=Date.now();
+    const db=await openJobDatabase();
+    return await new Promise((resolve,reject)=>{
+      const transaction=db.transaction(DB_STORE,'readwrite');
+      transaction.objectStore(DB_STORE).put(job);
+      transaction.oncomplete=()=>{db.close();resolve();};
+      transaction.onerror=()=>{db.close();reject(transaction.error||new Error('Could not save batch progress.'));};
+      transaction.onabort=()=>{db.close();reject(transaction.error||new Error('Saving batch progress was aborted.'));};
+    });
+  }catch(error){throw await diagnosticError('saveJob()',error);}
 }
 async function deleteSavedJob(){
   const db=await openJobDatabase();
@@ -357,28 +379,34 @@ $('stop').onclick=()=>{
 
 async function loadEngine(){
   if(loaded) return;
-  $('status').textContent='Loading video engine (first use may take a while)...';
-  ffmpeg = new FFmpeg();
-  ffmpeg.on('log', ({message}) => { if(message && /error/i.test(message)) $('status').textContent=message.slice(-500); });
-  ffmpeg.on('progress', ({progress}) => {
-    if(!Number.isFinite(progress))return;
-    engineProgress=Math.max(0,Math.min(100,progress*100));
-    updateProgress(engineProgress);
-  });
-  const coreBase='https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/esm';
-  await ffmpeg.load({
-    classWorkerURL: new URL('./vendor/ffmpeg/worker.js', import.meta.url).href,
-    coreURL: `${coreBase}/ffmpeg-core.js`,
-    wasmURL: `${coreBase}/ffmpeg-core.wasm`
-  });
-  loaded=true;
+  try{
+    $('status').textContent='Loading video engine (first use may take a while)...';
+    ffmpeg = new FFmpeg();
+    ffmpeg.on('log', ({message}) => { if(message && /error/i.test(message)) $('status').textContent=message.slice(-500); });
+    ffmpeg.on('progress', ({progress}) => {
+      if(!Number.isFinite(progress))return;
+      engineProgress=Math.max(0,Math.min(100,progress*100));
+      updateProgress(engineProgress);
+    });
+    const coreBase='https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/esm';
+    await ffmpeg.load({
+      classWorkerURL: new URL('./vendor/ffmpeg/worker.js', import.meta.url).href,
+      coreURL: `${coreBase}/ffmpeg-core.js`,
+      wasmURL: `${coreBase}/ffmpeg-core.wasm`
+    });
+    loaded=true;
+  }catch(error){throw await diagnosticError('loadEngine()',error);}
 }
 function safeName(name){ return name.replace(/[^\p{L}\p{N}._ -]/gu,'_').slice(0,140) || 'video.mp4'; }
 async function processOne(file, logo, index, settings){
   const inputName=`input_${index}.mp4`, logoName='logo_source.mp4', outputName=`result_${String(index+1).padStart(3,'0')}_${safeName(file.name)}`;
   try{
-    await ffmpeg.writeFile(inputName, new Uint8Array(await file.arrayBuffer()));
-    await ffmpeg.writeFile(logoName, new Uint8Array(await logo.arrayBuffer()));
+    const inputData=new Uint8Array(await file.arrayBuffer());
+    try{await ffmpeg.writeFile(inputName,inputData);}
+    catch(error){throw await diagnosticError(`writeFile("${inputName}")`,error,inputName);}
+    const logoData=new Uint8Array(await logo.arrayBuffer());
+    try{await ffmpeg.writeFile(logoName,logoData);}
+    catch(error){throw await diagnosticError(`writeFile("${logoName}")`,error,logoName);}
     const filter=`[0:v]chromakey=${settings.key}:0.25:0.08,format=rgba[lg];[lg][1:v]scale2ref=w=main_w*${settings.width}:h=-1[logo][base];[base][logo]overlay=x=round(min(main_w*${settings.x},main_w-overlay_w)):y=round(min(main_h*${settings.y},main_h-overlay_h)):shortest=1[v]`;
     const args=['-hide_banner','-nostdin','-stream_loop','-1','-i',logoName,'-i',inputName,'-filter_complex',filter,'-map','[v]','-map','1:a?','-c:v','libx264','-preset','ultrafast','-crf',String(settings.quality),'-pix_fmt','yuv420p','-c:a','copy','-shortest',outputName];
     await ffmpeg.exec(args);
