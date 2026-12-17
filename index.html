@@ -19,7 +19,10 @@
 .logo-handle.sw{left:-16px;bottom:-16px;cursor:nesw-resize}.logo-handle.se{right:-16px;bottom:-16px;cursor:nwse-resize}
 .preview-empty{width:100%;min-height:190px;display:grid;place-items:center;padding:24px;text-align:center;color:var(--muted)}
 .field.inline{max-width:250px}
+.batch-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0;color:#cbd3e4;font-size:13px}
+.batch-summary span{padding:9px;background:#090e19;border:1px solid var(--line);border-radius:9px}
 @media(max-width:620px){.grid{grid-template-columns:1fr}.wrap{padding:16px 12px 40px}.hero h2{font-size:21px}}
+@media(max-width:420px){.batch-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style>
 </head>
 <body>
@@ -72,11 +75,15 @@
 
   <section class="card">
     <h3>3. Process batch</h3>
-    <div class="row"><button class="btn" id="start">Start processing</button><button class="btn secondary" id="stop" disabled>Stop after current video</button></div>
+    <div class="row"><button class="btn" id="start">Start processing</button><button class="btn" id="pause" hidden>Pause after current video</button><button class="btn" id="resume" hidden>Resume processing</button><button class="btn secondary" id="stop" hidden>Stop and save</button><button class="btn secondary" id="new-batch" hidden>Start a new batch</button></div>
     <div class="progress"><div class="bar" id="bar"></div></div>
+    <div class="batch-summary" id="batch-summary" aria-live="polite">
+      <span>Total videos: 0</span><span>Completed: 0</span><span>Current video: —</span>
+      <span>Remaining: 0</span><span>Progress: 0%</span><span>Status: Ready</span>
+    </div>
     <div class="status" id="status">Choose a logo and videos to begin.</div>
     <div class="filelist" id="filelist"></div>
-    <div class="row" style="margin-top:14px"><span class="small">Each finished video downloads separately to avoid filling phone memory.</span></div>
+    <div class="row" style="margin-top:14px"><span class="small">Each finished video downloads separately and is also saved in this browser for later download. Saved jobs and outputs are removed only when you confirm starting a new batch.</span></div>
   </section>
   <p class="small">Quality note: overlaying a logo requires video re-encoding, so mathematically lossless quality cannot be guaranteed. This tool keeps the source frame size and frame rate and uses high-quality H.264 encoding; audio is copied without re-encoding where supported.</p>
 </main>
@@ -87,14 +94,18 @@ import { FFmpeg } from 'https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist
 const $ = id => document.getElementById(id);
 const ACCESS_PASSWORD = 'CHANGE-ME-1234'; // Change this before publishing. This is a simple shared gate, not secure authentication.
 $('unlock').onclick = () => {
-  if ($('pass').value === ACCESS_PASSWORD) { $('lock').classList.add('hidden'); $('app').classList.remove('hidden'); }
+  if ($('pass').value === ACCESS_PASSWORD) {
+    $('lock').classList.add('hidden'); $('app').classList.remove('hidden');
+    restoreJob().catch(err=>{$('status').textContent=`Could not restore saved progress: ${err.message||err}`;});
+  }
   else $('lockmsg').textContent = 'Incorrect password.';
 };
 $('pass').addEventListener('keydown', e => { if(e.key === 'Enter') $('unlock').click(); });
 
-let ffmpeg, loaded=false, stopRequested=false, processing=false, completed=0, batchMetadata=[], metadataRequest=0;
+let ffmpeg, loaded=false, stopRequested=false, pauseRequested=false, processing=false, batchMetadata=[], metadataRequest=0;
+let job=null, videoQueue=[], logoFile=null, engineProgress=0;
 let sourceURL='', logoURL='', logoAspect=1, previewAspect=16/9, previewReady=false;
-let renderFrame=0, lastRender=0, currentIndex=0, activeGesture=null;
+let renderFrame=0, lastRender=0, activeGesture=null;
 const geometry={x:0.73,y:0.08,width:0.22};
 const canvas=$('preview-canvas'), canvasContext=canvas.getContext('2d');
 const logoCanvas=document.createElement('canvas'), logoContext=logoCanvas.getContext('2d',{willReadFrequently:true});
@@ -102,6 +113,122 @@ const sourcePreview=document.createElement('video'), logoPreview=document.create
 for(const video of [sourcePreview,logoPreview]){video.muted=true;video.playsInline=true;video.loop=true;video.preload='auto';}
 const fmt = n => (n/1024/1024).toFixed(1)+' MB';
 const clamp=(value,min,max)=>Math.max(min,Math.min(max,value));
+const DB_NAME='giftbatch-jobs', DB_STORE='jobs', JOB_ID='active';
+function openJobDatabase(){
+  return new Promise((resolve,reject)=>{
+    const request=indexedDB.open(DB_NAME,1);
+    request.onupgradeneeded=()=>request.result.createObjectStore(DB_STORE,{keyPath:'id'});
+    request.onsuccess=()=>resolve(request.result);
+    request.onerror=()=>reject(request.error||new Error('Could not open browser storage.'));
+  });
+}
+async function readSavedJob(){
+  const db=await openJobDatabase();
+  return new Promise((resolve,reject)=>{
+    const request=db.transaction(DB_STORE,'readonly').objectStore(DB_STORE).get(JOB_ID);
+    request.onsuccess=event=>{db.close();resolve(event.target.result||null);};
+    request.onerror=event=>{db.close();reject(event.target.error||new Error('Could not read saved progress.'));};
+  });
+}
+async function saveJob(){
+  if(!job)return;
+  job.updatedAt=Date.now();
+  const db=await openJobDatabase();
+  return new Promise((resolve,reject)=>{
+    const transaction=db.transaction(DB_STORE,'readwrite');
+    transaction.objectStore(DB_STORE).put(job);
+    transaction.oncomplete=()=>{db.close();resolve();};
+    transaction.onerror=()=>{db.close();reject(transaction.error||new Error('Could not save batch progress.'));};
+    transaction.onabort=()=>{db.close();reject(transaction.error||new Error('Saving batch progress was aborted.'));};
+  });
+}
+async function deleteSavedJob(){
+  const db=await openJobDatabase();
+  return new Promise((resolve,reject)=>{
+    const transaction=db.transaction(DB_STORE,'readwrite');
+    transaction.objectStore(DB_STORE).delete(JOB_ID);
+    transaction.oncomplete=()=>{db.close();resolve();};
+    transaction.onerror=()=>{db.close();reject(transaction.error||new Error('Could not remove saved progress.'));};
+    transaction.onabort=()=>{db.close();reject(transaction.error||new Error('Removing saved progress was aborted.'));};
+  });
+}
+function setSummary(values){
+  $('batch-summary').replaceChildren(...values.map(value=>{
+    const item=document.createElement('span');item.textContent=value;return item;
+  }));
+}
+function completedIndexes(){return new Set((job?.completed||[]).map(record=>record.index));}
+function updateProgress(percent=0){
+  const total=job?.queue?.length||videoQueue.length;
+  const done=job?.completed?.length||0;
+  const running=processing&&job?.currentIndex!=null;
+  const overall=total?Math.round(((done+(running?percent/100:0))/total)*100):0;
+  $('bar').style.width=`${Math.max(0,Math.min(100,overall))}%`;
+  const current=running?`${job.currentIndex+1} of ${total}`:'—';
+  const remaining=Math.max(0,total-done);
+  const state=processing?'Running':job?.status==='paused'?'Paused':job?.status==='stopped'?'Stopped':job?.status==='interrupted'?'Interrupted':job?.status==='complete'?'Complete':job?'Ready to resume':'Ready';
+  setSummary([`Total videos: ${total}`,`Completed: ${done}`,`Current video: ${current}`,`Remaining: ${remaining}`,`Progress: ${overall}%`,`Status: ${state} · Resume: ${job&&job.status!=='complete'?'available':'not available'}`]);
+}
+function updateControls(){
+  $('start').hidden=!!job;
+  $('start').disabled=processing||!logoFile||!videoQueue.length||batchMetadata.length!==videoQueue.length;
+  $('pause').hidden=!processing;
+  $('pause').disabled=pauseRequested||stopRequested;
+  $('resume').hidden=!job||processing||job.status==='complete';
+  $('resume').textContent=job?.currentIndex!=null&&job.nextIndex===job.currentIndex?'Restart interrupted video and resume':'Resume processing';
+  $('stop').hidden=!processing;
+  $('new-batch').hidden=!job||processing;
+  $('logo').disabled=!!job||processing;
+  $('videos').disabled=!!job||processing;
+  $('key').disabled=!!job||processing;
+  updateProgress(processing?engineProgress:0);
+}
+function renderCompleted(){
+  $('filelist').replaceChildren();
+  for(const record of job?.completed||[]){
+    const row=document.createElement('div');row.className='fileitem';
+    const label=document.createElement('span');label.textContent=`${record.index+1}/${job.queue.length} · ${record.name}`;
+    const actions=document.createElement('span');actions.className='row';
+    const badge=document.createElement('b');badge.className='good';badge.textContent='Completed';
+    const download=document.createElement('button');download.type='button';download.className='btn secondary';download.textContent='Download saved output';
+    download.onclick=()=>downloadRecord(record);
+    actions.append(badge,download);row.append(label,actions);$('filelist').append(row);
+  }
+}
+function downloadRecord(record){
+  const url=URL.createObjectURL(record.blob),a=document.createElement('a');
+  a.href=url;a.download=record.outputName;document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),60000);
+}
+async function restoreJob(){
+  job=await readSavedJob();
+  if(!job){updateControls();return;}
+  videoQueue=job.queue.map(item=>item.file);
+  logoFile=job.logo;
+  if(job.settings){
+    geometry.x=job.settings.x;geometry.y=job.settings.y;geometry.width=job.settings.width;
+    $('key').value=job.settings.key;
+  }
+  if(job.status==='processing'||job.status==='running'){
+    if(job.currentIndex!=null)job.nextIndex=Math.min(job.nextIndex,job.currentIndex);
+    job.status='interrupted';
+    await saveJob();
+  }
+  $('selection').textContent=`Restored saved batch · ${videoQueue.length} videos · ${videoQueue.reduce((sum,file)=>sum+file.size,0)/1024/1024|0} MB`;
+  updatePreview();
+  try{
+    batchMetadata=await Promise.all(videoQueue.map(videoMetadata));
+    clampGeometry();
+  }catch(err){
+    $('status').textContent=`Saved queue restored, but its video dimensions could not be read: ${err.message||err}`;
+  }
+  if(job.status==='interrupted'&&job.currentIndex!=null){
+    $('status').textContent=`Video ${job.currentIndex+1} was interrupted and will restart from the beginning. Previously completed videos will be skipped.`;
+  }else if(job.status==='paused')$('status').textContent='Saved batch is paused. Resume will continue with the next unprocessed video.';
+  else if(job.status==='stopped')$('status').textContent='Saved batch was stopped. Resume will continue with the next unprocessed video.';
+  else if(job.status==='complete')$('status').textContent='Saved batch is complete. Completed outputs remain available for download.';
+  renderCompleted();updateControls();
+}
 function videoMetadata(file){
   return new Promise((resolve,reject)=>{
     const video=document.createElement('video'), url=URL.createObjectURL(file);
@@ -176,7 +303,7 @@ function animatePreview(timestamp){
   renderFrame=requestAnimationFrame(animatePreview);
 }
 function updatePreview(){
-  const file=$('videos').files[0], logo=$('logo').files[0];
+  const file=videoQueue[0]||$('videos').files[0], logo=logoFile||$('logo').files[0];
   sourceURL=setVideoSource(sourcePreview,file,sourceURL);
   logoURL=setVideoSource(logoPreview,logo,logoURL);
   previewReady=false;$('preview-empty').classList.remove('hidden');canvas.classList.add('hidden');
@@ -198,6 +325,9 @@ sourcePreview.addEventListener('loadedmetadata',()=>{previewAspect=sourcePreview
 logoPreview.addEventListener('loadedmetadata',()=>{logoAspect=logoPreview.videoWidth/logoPreview.videoHeight;clampGeometry();});
 $('videos').onchange = async () => {
   const files = [...$('videos').files];
+  if(job)return;
+  videoQueue=files;
+  updateControls();
   const request=++metadataRequest;
   $('selection').textContent = `${files.length} videos selected · ${files.reduce((a,f)=>a+f.size,0)/1024/1024|0} MB total`;
   batchMetadata=[];
@@ -210,11 +340,20 @@ $('videos').onchange = async () => {
     batchMetadata=dimensions;
     clampGeometry();
     $('status').textContent='Choose a logo and videos to begin.';
-  }catch(err){if(request===metadataRequest)$('status').textContent=err.message;}
+    updateControls();
+  }catch(err){if(request===metadataRequest){$('status').textContent=err.message;updateControls();}}
 };
-$('logo').onchange=()=>{updatePreview();};
+$('logo').onchange=()=>{if(job)return;logoFile=$('logo').files[0]||null;updatePreview();updateControls();};
 $('key').addEventListener('input',()=>{if(previewReady)drawPreview();});
-$('stop').onclick = () => { stopRequested=true; $('stop').disabled=true; $('status').textContent='Will stop after the current video finishes.'; };
+$('pause').onclick=()=>{
+  pauseRequested=true;$('pause').disabled=true;
+  $('status').textContent='Pause requested. The current video will finish safely before the batch pauses.';
+};
+$('stop').onclick=()=>{
+  if(!window.confirm('Stop this batch after the current video finishes? Progress and completed output files will be saved. Any interrupted video will restart from the beginning.'))return;
+  stopRequested=true;$('stop').disabled=true;
+  $('status').textContent='Stop requested. Saving progress after the current video finishes.';
+};
 
 async function loadEngine(){
   if(loaded) return;
@@ -223,9 +362,8 @@ async function loadEngine(){
   ffmpeg.on('log', ({message}) => { if(message && /error/i.test(message)) $('status').textContent=message.slice(-500); });
   ffmpeg.on('progress', ({progress}) => {
     if(!Number.isFinite(progress))return;
-    const percent=Math.max(0,Math.min(100,progress*100));
-    $('bar').style.width=percent+'%';
-    $('status').textContent=`Processing ${currentIndex} of ${[...$('videos').files].length} — ${Math.round(percent)}%`;
+    engineProgress=Math.max(0,Math.min(100,progress*100));
+    updateProgress(engineProgress);
   });
   const coreBase='https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/esm';
   await ffmpeg.load({
@@ -236,44 +374,74 @@ async function loadEngine(){
   loaded=true;
 }
 function safeName(name){ return name.replace(/[^\p{L}\p{N}._ -]/gu,'_').slice(0,140) || 'video.mp4'; }
-async function processOne(file, logoFile, index, total, settings){
+async function processOne(file, logo, index, settings){
   const inputName=`input_${index}.mp4`, logoName='logo_source.mp4', outputName=`result_${String(index+1).padStart(3,'0')}_${safeName(file.name)}`;
   try{
     await ffmpeg.writeFile(inputName, new Uint8Array(await file.arrayBuffer()));
-    if(index===0) await ffmpeg.writeFile(logoName, new Uint8Array(await logoFile.arrayBuffer()));
+    await ffmpeg.writeFile(logoName, new Uint8Array(await logo.arrayBuffer()));
     const filter=`[0:v]chromakey=${settings.key}:0.25:0.08,format=rgba[lg];[lg][1:v]scale2ref=w=main_w*${settings.width}:h=-1[logo][base];[base][logo]overlay=x=round(min(main_w*${settings.x},main_w-overlay_w)):y=round(min(main_h*${settings.y},main_h-overlay_h)):shortest=1[v]`;
-    const args=['-hide_banner','-nostdin','-stream_loop','-1','-i',logoName,'-i',inputName,'-filter_complex',filter,'-map','[v]','-map','1:a?','-c:v','libx264','-preset','ultrafast','-crf','18','-pix_fmt','yuv420p','-c:a','copy','-shortest',outputName];
+    const args=['-hide_banner','-nostdin','-stream_loop','-1','-i',logoName,'-i',inputName,'-filter_complex',filter,'-map','[v]','-map','1:a?','-c:v','libx264','-preset','ultrafast','-crf',String(settings.quality),'-pix_fmt','yuv420p','-c:a','copy','-shortest',outputName];
     await ffmpeg.exec(args);
     const data=await ffmpeg.readFile(outputName);
-    const url=URL.createObjectURL(new Blob([data],{type:'video/mp4'}));
-    const a=document.createElement('a');a.href=url;a.download=outputName;document.body.appendChild(a);a.click();a.remove();
-    setTimeout(()=>URL.revokeObjectURL(url),60000);
+    const record={index,name:file.name,outputName,blob:new Blob([data],{type:'video/mp4'})};
+    const previousCompleted=job.completed,previousIndex=job.nextIndex;
+    job.completed=[...previousCompleted,record];job.nextIndex=index+1;job.currentIndex=null;job.status='running';
+    try{await saveJob();}
+    catch(err){job.completed=previousCompleted;job.nextIndex=previousIndex;job.currentIndex=index;throw err;}
+    downloadRecord(record);renderCompleted();updateProgress(0);
   }finally{
     const files=new Set((await ffmpeg.listDir('/')).map(entry=>entry.name));
     for(const name of [inputName,outputName])if(files.has(name))await ffmpeg.deleteFile(name);
   }
-  completed++;
-  $('filelist').insertAdjacentHTML('beforeend',`<div class="fileitem"><span>${index+1}/${total} · ${file.name.replace(/[&<>"]/g,'')}</span><b class="good">Downloaded</b></div>`);
 }
-$('start').onclick = async () => {
-  const logo=$('logo').files[0], files=[...$('videos').files];
-  if(!logo || !files.length){$('status').textContent='Please choose one logo video and at least one input video.';return;}
-  const settings={...geometry,key:$('key').value.trim()};
-  if(!/^0x[\da-f]{6}$/i.test(settings.key)){ $('status').textContent='Enter the green-screen colour as a hex value, such as 0x00FF00.';return;}
-  if(batchMetadata.length!==files.length){$('status').textContent='Wait for video dimensions to finish loading before processing.';return;}
-  processing=true;activeGesture=null;$('start').disabled=true;$('stop').disabled=false;$('logo').disabled=true;$('videos').disabled=true;stopRequested=false;completed=0;$('filelist').innerHTML='';$('bar').style.width='0%';
+async function runBatch(){
+  if(processing||!job)return;
+  processing=true;activeGesture=null;stopRequested=false;pauseRequested=false;engineProgress=0;
+  updateControls();
   try{
+    await saveJob();
     await loadEngine();
-    for(let i=0;i<files.length;i++){
-      if(stopRequested) break;
-      currentIndex=i+1;
-      $('status').textContent=`Processing ${i+1} of ${files.length}: ${files[i].name}`;
-      $('bar').style.width='0%';
-      await processOne(files[i],logo,i,files.length,settings);
+    const completed=completedIndexes();
+    while(job.nextIndex<job.queue.length){
+      while(job.nextIndex<job.queue.length&&completed.has(job.nextIndex))job.nextIndex++;
+      if(stopRequested||pauseRequested){
+        job.status=stopRequested?'stopped':'paused';job.currentIndex=null;
+        await saveJob();
+        $('status').textContent=stopRequested
+          ?'Stopped. Progress and completed output files are saved; resume will continue with the next unprocessed video.'
+          :'Paused. The current video finished; resume will continue with the next unprocessed video.';
+        break;
+      }
+      if(job.nextIndex>=job.queue.length)break;
+      const index=job.nextIndex,file=job.queue[index].file;
+      job.currentIndex=index;job.status='processing';engineProgress=0;
+      await saveJob();updateControls();
+      if(stopRequested||pauseRequested){
+        job.currentIndex=null;job.status=stopRequested?'stopped':'paused';
+        await saveJob();
+        $('status').textContent=stopRequested
+          ?'Stopped. Progress and completed output files are saved; resume will continue with the next unprocessed video.'
+          :'Paused. The current video finished; resume will continue with the next unprocessed video.';
+        break;
+      }
+      $('status').textContent=`Processing video ${index+1} of ${job.queue.length}: ${file.name}`;
+      await processOne(file,job.logo,index,job.settings);
+      completed.add(index);
     }
-    $('status').textContent=`Finished: ${completed} of ${files.length} videos downloaded.${stopRequested?' Stopped by request.':''}`;
-   
-  }catch(err){$('status').textContent='Processing error: '+(err?.message||String(err))+'\nTry fewer/smaller videos or another browser.';}
+    if(job.nextIndex>=job.queue.length){
+      job.status='complete';job.currentIndex=null;job.nextIndex=job.queue.length;
+      await saveJob();
+      $('status').textContent=`Finished: ${job.completed.length} of ${job.queue.length} videos. Completed outputs remain available for download.`;
+    }
+  }catch(err){
+    let message=`Processing error: ${err?.message||String(err)}\nThe current video, if any, will restart from the beginning. Completed videos are saved and will be skipped.`;
+    if(job){
+      job.status='error';
+      try{await saveJob();}
+      catch(saveErr){message=`Processing failed: ${err?.message||err}\nProgress could not be saved: ${saveErr.message||saveErr}`;}
+    }
+    $('status').textContent=message;
+  }
   finally{
     if(loaded){
       try{
@@ -281,11 +449,32 @@ $('start').onclick = async () => {
         if(files.some(entry=>entry.name==='logo_source.mp4'))await ffmpeg.deleteFile('logo_source.mp4');
       }catch(err){$('status').textContent+=`\nCleanup error: ${err?.message||String(err)}`;}
     }
-    processing=false;$('start').disabled=false;$('stop').disabled=true;$('logo').disabled=false;$('videos').disabled=false;
+    processing=false;engineProgress=0;updateControls();
   }
+}
+$('start').onclick=async()=>{
+  const files=videoQueue,logo=logoFile;
+  if(!logo||!files.length){$('status').textContent='Please choose one logo video and at least one input video.';return;}
+  const key=$('key').value.trim();
+  if(!/^0x[\da-f]{6}$/i.test(key)){$('status').textContent='Enter the green-screen colour as a hex value, such as 0x00FF00.';return;}
+  if(batchMetadata.length!==files.length){$('status').textContent='Wait for video dimensions to finish loading before processing.';return;}
+  job={id:JOB_ID,queue:files.map(file=>({file})),logo,settings:{...geometry,key,quality:18},status:'ready',nextIndex:0,currentIndex:null,completed:[]};
+  renderCompleted();updateControls();
+  await runBatch();
+};
+$('resume').onclick=()=>runBatch();
+$('new-batch').onclick=async()=>{
+  if(!window.confirm('Start a new batch and permanently remove this saved queue and its saved output copies? Download any completed outputs first.'))return;
+  try{
+    await deleteSavedJob();
+    job=null;videoQueue=[];logoFile=null;batchMetadata=[];
+    $('videos').value='';$('logo').value='';$('selection').textContent='No files selected.';
+    $('status').textContent='Saved batch removed. Choose a logo and videos to begin.';
+    renderCompleted();updatePreview();updateControls();
+  }catch(err){$('status').textContent=`Could not remove saved progress: ${err.message||err}`;}
 };
 function pointerDown(event,mode,corner=''){
-  if(!previewReady||processing)return;
+  if(!previewReady||processing||job)return;
   event.preventDefault();event.stopPropagation();
   const target=event.currentTarget,rect=$('preview-stage').getBoundingClientRect();
   try{target.setPointerCapture(event.pointerId);}catch{}
