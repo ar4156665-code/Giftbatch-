@@ -143,6 +143,11 @@ async function runFfmpegStage(stage,operation,targetName=null){
   try{return await operation();}
   catch(error){throw await diagnosticError(stage,error,targetName);}
 }
+async function measureProcessingStage(timings,name,operation){
+  const started=performance.now();
+  try{return await operation();}
+  finally{timings[name]=Math.round((performance.now()-started)*10)/10;}
+}
 function openJobDatabase(){
   return new Promise((resolve,reject)=>{
     const request=indexedDB.open(DB_NAME,1);
@@ -389,6 +394,7 @@ $('stop').onclick=()=>{
 async function loadEngine(){
   if(loaded) return;
   try{
+    const started=performance.now();
     $('status').textContent='Loading video engine (first use may take a while)...';
     ffmpeg = new FFmpeg();
     ffmpeg.on('log', ({message,type}) => {
@@ -410,21 +416,28 @@ async function loadEngine(){
       wasmURL: `${coreBase}/ffmpeg-core.wasm`
     });
     loaded=true;
+    console.info('[GiftBatch] FFmpeg initialization', {durationMs:Math.round((performance.now()-started)*10)/10});
   }catch(error){throw await diagnosticError('loadEngine()',error);}
 }
 function safeName(name){ return name.replace(/[^\p{L}\p{N}._ -]/gu,'_').slice(0,140) || 'video.mp4'; }
 async function prepareLogo(logo){
   if(logoLoaded)return;
-  const logoData=new Uint8Array(await logo.arrayBuffer());
-  await runFfmpegStage('writeFile("logo_source.mp4")',()=>ffmpeg.writeFile('logo_source.mp4',logoData),'logo_source.mp4');
-  logoLoaded=true;
+  const timings={},started=performance.now();
+  try{
+    const logoData=new Uint8Array(await measureProcessingStage(timings,'readMs',()=>logo.arrayBuffer()));
+    await measureProcessingStage(timings,'writeMs',()=>runFfmpegStage('writeFile("logo_source.mp4")',()=>ffmpeg.writeFile('logo_source.mp4',logoData),'logo_source.mp4'));
+    logoLoaded=true;
+  }finally{
+    console.info('[GiftBatch] logo preparation timings', {...timings,totalMs:Math.round((performance.now()-started)*10)/10});
+  }
 }
 async function processOne(file, index, settings){
   const inputName=`input_${index}.mp4`, logoName='logo_source.mp4', outputName=`result_${String(index+1).padStart(3,'0')}_${safeName(file.name)}`;
-  let processingError=null;
+  const timings={},started=performance.now();
+  let processingError=null,outputBytes=0;
   try{
-    const inputData=new Uint8Array(await file.arrayBuffer());
-    await runFfmpegStage(`writeFile("${inputName}")`,()=>ffmpeg.writeFile(inputName,inputData),inputName);
+    const inputData=new Uint8Array(await measureProcessingStage(timings,'inputReadMs',()=>file.arrayBuffer()));
+    await measureProcessingStage(timings,'inputWriteMs',()=>runFfmpegStage(`writeFile("${inputName}")`,()=>ffmpeg.writeFile(inputName,inputData),inputName));
     const filter=`[0:v]chromakey=${settings.key}:0.25:0.08,format=rgba[lg];[lg][1:v]scale2ref=w=main_w*${settings.width}:h=-1[logo][base];[base][logo]overlay=x=round(min(main_w*${settings.x}\\,main_w-overlay_w)):y=round(min(main_h*${settings.y}\\,main_h-overlay_h)):shortest=1[v]`;
     const args=['-hide_banner','-nostdin','-stream_loop','-1','-i',logoName,'-i',inputName,'-filter_complex',filter,'-map','[v]','-map','1:a?','-c:v','libx264','-preset','ultrafast','-crf',String(settings.quality),'-pix_fmt','yuv420p','-c:a','copy','-shortest',outputName];
     const outputArgument=args[args.length-1];
@@ -433,17 +446,17 @@ async function processOne(file, index, settings){
     ffmpegLogMessages.length=0;
     let exitCode;
     try{
-      exitCode=await runFfmpegStage(`exec("${outputArgument}")`,()=>ffmpeg.exec(args),outputArgument);
+      exitCode=await measureProcessingStage(timings,'ffmpegExecMs',()=>runFfmpegStage(`exec("${outputArgument}")`,()=>ffmpeg.exec(args),outputArgument));
     }catch(error){
       throw new Error(
         `${error?.message||String(error)}\nFFmpeg logs/stderr:\n${capturedFfmpegLogs()}`,
         {cause:error}
       );
     }
-    const outputFiles=await runFfmpegStage(
+    const outputFiles=await measureProcessingStage(timings,'outputCheckMs',()=>runFfmpegStage(
       `listDir("/") after exec("${outputArgument}")`,
       ()=>ffmpeg.listDir('/')
-    );
+    ));
     const outputExists=outputFiles.some(entry=>entry.name===outputArgument);
     if(exitCode!==0||!outputExists){
       const result=exitCode===0?'returned exit code 0 but did not create the output file':`returned exit code ${exitCode}`;
@@ -451,17 +464,22 @@ async function processOne(file, index, settings){
         `FFmpeg encoding failed: ${result}.\nFFmpeg output argument: "${outputArgument}"\nExpected output filename: "${outputName}"\nOutput file exists: ${outputExists?'yes':'no'}\nFFmpeg logs/stderr:\n${capturedFfmpegLogs()}`
       );
     }
-    const data=await runFfmpegStage(`readFile("${outputArgument}")`,()=>ffmpeg.readFile(outputArgument),outputArgument);
-    const record={index,name:file.name,outputName,blob:new Blob([data],{type:'video/mp4'})};
+    const data=await measureProcessingStage(timings,'outputReadMs',()=>runFfmpegStage(`readFile("${outputArgument}")`,()=>ffmpeg.readFile(outputArgument),outputArgument));
+    const blob=await measureProcessingStage(timings,'blobCreateMs',()=>new Blob([data],{type:'video/mp4'}));
+    const record={index,name:file.name,outputName,blob};
+    outputBytes=blob.size;
     const previousCompleted=job.completed,previousIndex=job.nextIndex;
     job.completed=[...previousCompleted,record];job.nextIndex=index+1;job.currentIndex=null;job.status='running';
-    try{await saveJob();}
+    try{await measureProcessingStage(timings,'indexedDbSaveMs',()=>saveJob());}
     catch(err){job.completed=previousCompleted;job.nextIndex=previousIndex;job.currentIndex=index;throw err;}
-    downloadRecord(record);renderCompleted();updateProgress(0);
+    await measureProcessingStage(timings,'downloadAndRenderMs',async()=>{
+      downloadRecord(record);renderCompleted();updateProgress(0);
+    });
   }catch(error){
     processingError=error;
     throw error;
   }finally{
+    const cleanupStarted=performance.now();
     try{
       const entries=await runFfmpegStage('cleanup listDir("/")',()=>ffmpeg.listDir('/'));
       const files=new Set(entries.map(entry=>entry.name));
@@ -478,6 +496,12 @@ async function processOne(file, index, settings){
         );
       }
       throw cleanupError;
+    }finally{
+      timings.cleanupMs=Math.round((performance.now()-cleanupStarted)*10)/10;
+      console.info('[GiftBatch] video processing timings', {
+        videoIndex:index+1,inputBytes:file.size,outputBytes,...timings,
+        totalMs:Math.round((performance.now()-started)*10)/10
+      });
     }
   }
 }
