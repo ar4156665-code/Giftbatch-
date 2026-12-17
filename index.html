@@ -10,6 +10,15 @@
 *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 80% 0%,#211744 0,transparent 36%),var(--bg);color:#f7f8fc;font:15px system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
 .wrap{max-width:920px;margin:auto;padding:24px 16px 56px}.brand{display:flex;align-items:center;gap:12px;margin:8px 0 24px}.mark{width:44px;height:44px;border-radius:14px;background:linear-gradient(135deg,var(--purple),var(--blue));display:grid;place-items:center;font-weight:900;font-size:19px;box-shadow:0 0 28px #8b5cf655}.brand h1{font-size:22px;margin:0}.brand p{margin:2px 0 0;color:var(--muted);font-size:12px}
 .card{background:#111522ed;border:1px solid var(--line);border-radius:18px;padding:18px;margin:14px 0;box-shadow:0 12px 35px #0003}.hero h2{font-size:25px;margin:0 0 8px}.muted{color:var(--muted);line-height:1.5}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.drop{border:1px dashed #48516a;border-radius:14px;padding:18px;text-align:center;min-height:130px;display:flex;flex-direction:column;justify-content:center;gap:8px}.drop strong{font-size:15px}.drop input{max-width:100%;font-size:12px}.field{display:flex;flex-direction:column;gap:7px;margin:10px 0}.field label{color:#cbd3e4;font-size:13px}.field input{background:#090e19;border:1px solid var(--line);border-radius:10px;padding:12px;color:white;min-width:0}.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.btn{border:0;border-radius:11px;padding:12px 17px;font-weight:750;color:white;background:linear-gradient(110deg,var(--purple),#5968ed);cursor:pointer}.btn.secondary{background:#222a3b;border:1px solid #39445d}.btn:disabled{opacity:.45;cursor:not-allowed}.status{font-size:13px;color:var(--muted);white-space:pre-wrap}.progress{height:9px;background:#252d40;border-radius:20px;overflow:hidden;margin:10px 0}.bar{height:100%;width:0;background:linear-gradient(90deg,var(--purple),var(--blue));transition:width .2s}.filelist{max-height:220px;overflow:auto;font-size:13px;color:#cbd3e4}.fileitem{padding:7px 2px;border-bottom:1px solid #222a38;display:flex;justify-content:space-between;gap:8px}.good{color:#6ee7b7}.bad{color:#fca5a5}.warning{border-left:3px solid #fbbf24;padding:10px 12px;background:#2b2414;border-radius:8px;color:#f5d99b;font-size:13px;line-height:1.5}.small{font-size:12px;color:var(--muted)}.hidden{display:none!important}
+.preview-board{width:100%;max-width:100%;margin:12px auto 8px;display:flex;justify-content:center;overflow:hidden;border:1px solid #39445d;border-radius:14px;background:#070a10}
+.preview-stage{position:relative;width:100%;touch-action:none;user-select:none;-webkit-user-select:none}
+.preview-stage canvas{display:block;width:100%;height:auto}
+.logo-box{position:absolute;border:2px solid #8b5cf6;box-shadow:0 0 0 1px #fff8;cursor:move;touch-action:none}
+.logo-handle{position:absolute;width:30px;height:30px;border:2px solid white;border-radius:50%;background:#8b5cf6;box-shadow:0 1px 8px #000b;touch-action:none}
+.logo-handle.nw{left:-16px;top:-16px;cursor:nwse-resize}.logo-handle.ne{right:-16px;top:-16px;cursor:nesw-resize}
+.logo-handle.sw{left:-16px;bottom:-16px;cursor:nesw-resize}.logo-handle.se{right:-16px;bottom:-16px;cursor:nwse-resize}
+.preview-empty{width:100%;min-height:190px;display:grid;place-items:center;padding:24px;text-align:center;color:var(--muted)}
+.field.inline{max-width:250px}
 @media(max-width:620px){.grid{grid-template-columns:1fr}.wrap{padding:16px 12px 40px}.hero h2{font-size:21px}}
 </style>
 </head>
@@ -44,13 +53,21 @@
 
   <section class="card">
     <h3>2. Logo placement</h3>
-    <div class="grid">
-      <div class="field"><label for="size">Logo width (% of video)</label><input id="size" type="number" min="5" max="50" value="22"></div>
-      <div class="field"><label for="top">Top margin (% of video)</label><input id="top" type="number" min="0" max="40" value="8"></div>
-      <div class="field"><label for="right">Right margin (% of video)</label><input id="right" type="number" min="0" max="40" value="5"></div>
-      <div class="field"><label for="key">Green-screen colour</label><input id="key" type="text" value="0x00FF00"></div>
+    <div class="preview-board">
+      <div class="preview-stage" id="preview-stage">
+        <canvas id="preview-canvas" aria-label="Video preview with logo overlay"></canvas>
+        <div class="logo-box hidden" id="logo-box" role="group" aria-label="Logo position and size">
+          <button type="button" class="logo-handle nw" data-corner="nw" aria-label="Resize logo from top left"></button>
+          <button type="button" class="logo-handle ne" data-corner="ne" aria-label="Resize logo from top right"></button>
+          <button type="button" class="logo-handle sw" data-corner="sw" aria-label="Resize logo from bottom left"></button>
+          <button type="button" class="logo-handle se" data-corner="se" aria-label="Resize logo from bottom right"></button>
+        </div>
+        <div class="preview-empty" id="preview-empty">Choose a logo and at least one video to preview the placement.</div>
+      </div>
     </div>
-    <p class="small">Default settings match your requested layout: 22% size, top-right, 8% top and 5% right margin.</p>
+    <p class="small" id="preview-help">Drag the logo to position it. Drag a corner handle to resize; the logo keeps its original proportions.</p>
+    <div class="field inline"><label for="key">Green-screen colour</label><input id="key" type="text" value="0x00FF00"></div>
+    <p class="small">Default placement matches the original layout: 22% width, 8% from the top and 5% from the right. Placement and size stay consistent across the selected batch.</p>
   </section>
 
   <section class="card">
@@ -75,12 +92,128 @@ $('unlock').onclick = () => {
 };
 $('pass').addEventListener('keydown', e => { if(e.key === 'Enter') $('unlock').click(); });
 
-let ffmpeg, loaded=false, stopRequested=false, completed=0;
+let ffmpeg, loaded=false, stopRequested=false, processing=false, completed=0, batchMetadata=[], metadataRequest=0;
+let sourceURL='', logoURL='', logoAspect=1, previewAspect=16/9, previewReady=false;
+let renderFrame=0, lastRender=0, currentIndex=0, activeGesture=null;
+const geometry={x:0.73,y:0.08,width:0.22};
+const canvas=$('preview-canvas'), canvasContext=canvas.getContext('2d');
+const logoCanvas=document.createElement('canvas'), logoContext=logoCanvas.getContext('2d',{willReadFrequently:true});
+const sourcePreview=document.createElement('video'), logoPreview=document.createElement('video');
+for(const video of [sourcePreview,logoPreview]){video.muted=true;video.playsInline=true;video.loop=true;video.preload='auto';}
 const fmt = n => (n/1024/1024).toFixed(1)+' MB';
-$('videos').onchange = () => {
+const clamp=(value,min,max)=>Math.max(min,Math.min(max,value));
+function videoMetadata(file){
+  return new Promise((resolve,reject)=>{
+    const video=document.createElement('video'), url=URL.createObjectURL(file);
+    const cleanup=()=>{video.onloadedmetadata=null;video.onerror=null;video.removeAttribute('src');video.load();URL.revokeObjectURL(url);};
+    video.preload='metadata';
+    video.onloadedmetadata=()=>{const result={width:video.videoWidth,height:video.videoHeight};cleanup();resolve(result);};
+    video.onerror=()=>{cleanup();reject(new Error(`Could not read video dimensions for ${file.name}.`));};
+    video.src=url;
+  });
+}
+function setVideoSource(video,file,oldURL){
+  if(oldURL)URL.revokeObjectURL(oldURL);
+  if(!file){video.removeAttribute('src');video.load();return '';}
+  const url=URL.createObjectURL(file);video.src=url;video.load();video.play().catch(()=>{});
+  return url;
+}
+function keyRgb(){
+  const value=$('key').value.trim().replace(/^#|^0x/i,'');
+  if(!/^[\da-f]{6}$/i.test(value))return [0,255,0];
+  return [parseInt(value.slice(0,2),16),parseInt(value.slice(2,4),16),parseInt(value.slice(4,6),16)];
+}
+function batchAspectLimit(){
+  const aspects=batchMetadata.length?batchMetadata.map(item=>item.width/item.height):[previewAspect];
+  return Math.max(...aspects);
+}
+function heightFraction(width){return width*batchAspectLimit()/logoAspect;}
+function maxWidthAtY(y){
+  const aspects=batchMetadata.length?batchMetadata.map(item=>item.width/item.height):[previewAspect];
+  return Math.min(1,...aspects.map(aspect=>(1-y)*logoAspect/aspect));
+}
+function updateSelection(){
+  const box=$('logo-box');
+  if(!previewReady){box.classList.add('hidden');return;}
+  const height=geometry.width*previewAspect/logoAspect;
+  box.style.left=`${geometry.x*100}%`;box.style.top=`${geometry.y*100}%`;
+  box.style.width=`${geometry.width*100}%`;box.style.height=`${height*100}%`;
+  box.classList.remove('hidden');
+}
+function clampGeometry(){
+  geometry.width=Math.min(geometry.width,maxWidthAtY(geometry.y));
+  const height=heightFraction(geometry.width);
+  geometry.x=clamp(geometry.x,0,1-geometry.width);
+  geometry.y=clamp(geometry.y,0,1-height);
+  updateSelection();
+}
+function drawPreview(){
+  if(!previewReady||!sourcePreview.videoWidth||!logoPreview.videoWidth)return;
+  const scale=Math.min(1,1280/sourcePreview.videoWidth);
+  const width=Math.max(1,Math.round(sourcePreview.videoWidth*scale));
+  const height=Math.max(1,Math.round(sourcePreview.videoHeight*scale));
+  if(canvas.width!==width||canvas.height!==height){canvas.width=width;canvas.height=height;}
+  canvasContext.drawImage(sourcePreview,0,0,width,height);
+  const logoWidth=Math.max(1,Math.round(width*geometry.width));
+  const logoHeight=Math.max(1,Math.round(logoWidth/logoAspect));
+  if(logoCanvas.width!==logoWidth||logoCanvas.height!==logoHeight){logoCanvas.width=logoWidth;logoCanvas.height=logoHeight;}
+  logoContext.clearRect(0,0,logoWidth,logoHeight);
+  logoContext.drawImage(logoPreview,0,0,logoWidth,logoHeight);
+  const image=logoContext.getImageData(0,0,logoWidth,logoHeight), pixels=image.data, key=keyRgb();
+  for(let i=0;i<pixels.length;i+=4){
+    const distance=Math.hypot(pixels[i]-key[0],pixels[i+1]-key[1],pixels[i+2]-key[2])/441.673;
+    if(distance<0.25)pixels[i+3]=0;
+    else if(distance<0.33)pixels[i+3]=Math.round(pixels[i+3]*(distance-0.25)/0.08);
+  }
+  logoContext.putImageData(image,0,0);
+  const x=Math.min(Math.round(width*geometry.x),width-logoWidth);
+  const y=Math.min(Math.round(height*geometry.y),height-logoHeight);
+  canvasContext.drawImage(logoCanvas,x,y,logoWidth,logoHeight);
+  updateSelection();
+}
+function animatePreview(timestamp){
+  if(timestamp-lastRender>=33){drawPreview();lastRender=timestamp;}
+  renderFrame=requestAnimationFrame(animatePreview);
+}
+function updatePreview(){
+  const file=$('videos').files[0], logo=$('logo').files[0];
+  sourceURL=setVideoSource(sourcePreview,file,sourceURL);
+  logoURL=setVideoSource(logoPreview,logo,logoURL);
+  previewReady=false;$('preview-empty').classList.remove('hidden');canvas.classList.add('hidden');
+  if(!file||!logo){$('preview-empty').textContent='Choose a logo and at least one video to preview the placement.';updateSelection();return;}
+  $('preview-empty').textContent='Loading preview…';
+  const ready=()=>{
+    if(!sourcePreview.videoWidth||!logoPreview.videoWidth)return;
+    previewAspect=sourcePreview.videoWidth/sourcePreview.videoHeight;
+    logoAspect=logoPreview.videoWidth/logoPreview.videoHeight;
+    if(batchMetadata.length)clampGeometry();
+    previewReady=true;$('preview-empty').classList.add('hidden');canvas.classList.remove('hidden');
+    updateSelection();drawPreview();
+    if(!renderFrame)renderFrame=requestAnimationFrame(animatePreview);
+  };
+  sourcePreview.onloadedmetadata=ready;logoPreview.onloadedmetadata=ready;
+  sourcePreview.onloadeddata=ready;logoPreview.onloadeddata=ready;
+}
+sourcePreview.addEventListener('loadedmetadata',()=>{previewAspect=sourcePreview.videoWidth/sourcePreview.videoHeight;updateSelection();});
+logoPreview.addEventListener('loadedmetadata',()=>{logoAspect=logoPreview.videoWidth/logoPreview.videoHeight;clampGeometry();});
+$('videos').onchange = async () => {
   const files = [...$('videos').files];
+  const request=++metadataRequest;
   $('selection').textContent = `${files.length} videos selected · ${files.reduce((a,f)=>a+f.size,0)/1024/1024|0} MB total`;
+  batchMetadata=[];
+  updatePreview();
+  if(!files.length)return;
+  $('status').textContent='Reading video dimensions for the selected batch…';
+  try{
+    const dimensions=await Promise.all(files.map(videoMetadata));
+    if(request!==metadataRequest)return;
+    batchMetadata=dimensions;
+    clampGeometry();
+    $('status').textContent='Choose a logo and videos to begin.';
+  }catch(err){if(request===metadataRequest)$('status').textContent=err.message;}
 };
+$('logo').onchange=()=>{updatePreview();};
+$('key').addEventListener('input',()=>{if(previewReady)drawPreview();});
 $('stop').onclick = () => { stopRequested=true; $('stop').disabled=true; $('status').textContent='Will stop after the current video finishes.'; };
 
 async function loadEngine(){
@@ -88,7 +221,12 @@ async function loadEngine(){
   $('status').textContent='Loading video engine (first use may take a while)...';
   ffmpeg = new FFmpeg();
   ffmpeg.on('log', ({message}) => { if(message && /error/i.test(message)) $('status').textContent=message.slice(-500); });
-  ffmpeg.on('progress', ({progress}) => { if(Number.isFinite(progress)) $('bar').style.width=Math.max(0,Math.min(100,progress*100))+'%'; });
+  ffmpeg.on('progress', ({progress}) => {
+    if(!Number.isFinite(progress))return;
+    const percent=Math.max(0,Math.min(100,progress*100));
+    $('bar').style.width=percent+'%';
+    $('status').textContent=`Processing ${currentIndex} of ${[...$('videos').files].length} — ${Math.round(percent)}%`;
+  });
   const coreBase='https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/esm';
   await ffmpeg.load({
     classWorkerURL: new URL('./vendor/ffmpeg/worker.js', import.meta.url).href,
@@ -100,34 +238,35 @@ async function loadEngine(){
 function safeName(name){ return name.replace(/[^\p{L}\p{N}._ -]/gu,'_').slice(0,140) || 'video.mp4'; }
 async function processOne(file, logoFile, index, total, settings){
   const inputName=`input_${index}.mp4`, logoName='logo_source.mp4', outputName=`result_${String(index+1).padStart(3,'0')}_${safeName(file.name)}`;
-  await ffmpeg.writeFile(inputName, new Uint8Array(await file.arrayBuffer()));
-  if(index===0) await ffmpeg.writeFile(logoName, new Uint8Array(await logoFile.arrayBuffer()));
-  const filter=`[1:v]chromakey=${settings.key}:0.25:0.08,format=rgba[lg];[lg][0:v]scale2ref=w=main_w*${settings.size/100}:h=-1[logo][base];[base][logo]overlay=x=W-w-W*${settings.right/100}:y=H*${settings.top/100}:shortest=1[v]`;
-  const args=['-hide_banner','-nostdin','-stream_loop','-1','-i',logoName,'-i',inputName,'-filter_complex',filter,'-map','[v]','-map','1:a?','-c:v','libx264','-preset','ultrafast','-crf','18','-pix_fmt','yuv420p','-c:a','copy','-shortest',outputName];
-  // Input order above is logo then source, so filter labels refer to [0:v]=logo and [1:v]=source.
-  const corrected=`[0:v]chromakey=${settings.key}:0.25:0.08,format=rgba[lg];[lg][1:v]scale2ref=w=main_w*${settings.size/100}:h=-1[logo][base];[base][logo]overlay=x=W-w-W*${settings.right/100}:y=H*${settings.top/100}:shortest=1[v]`;
-  args[args.indexOf(filter)] = corrected;
-  args.splice(args.indexOf('1:a?'),1,'1:a?');
-  await ffmpeg.exec(args);
-  const data=await ffmpeg.readFile(outputName);
-  const blob = new Blob([data.buffer], {type:'video/mp4'});
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a'); a.href=url; a.download=outputName; document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(()=>URL.revokeObjectURL(url), 60000);
-  await ffmpeg.deleteFile(inputName); await ffmpeg.deleteFile(outputName);
+  try{
+    await ffmpeg.writeFile(inputName, new Uint8Array(await file.arrayBuffer()));
+    if(index===0) await ffmpeg.writeFile(logoName, new Uint8Array(await logoFile.arrayBuffer()));
+    const filter=`[0:v]chromakey=${settings.key}:0.25:0.08,format=rgba[lg];[lg][1:v]scale2ref=w=main_w*${settings.width}:h=-1[logo][base];[base][logo]overlay=x=round(min(main_w*${settings.x},main_w-overlay_w)):y=round(min(main_h*${settings.y},main_h-overlay_h)):shortest=1[v]`;
+    const args=['-hide_banner','-nostdin','-stream_loop','-1','-i',logoName,'-i',inputName,'-filter_complex',filter,'-map','[v]','-map','1:a?','-c:v','libx264','-preset','ultrafast','-crf','18','-pix_fmt','yuv420p','-c:a','copy','-shortest',outputName];
+    await ffmpeg.exec(args);
+    const data=await ffmpeg.readFile(outputName);
+    const url=URL.createObjectURL(new Blob([data],{type:'video/mp4'}));
+    const a=document.createElement('a');a.href=url;a.download=outputName;document.body.appendChild(a);a.click();a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),60000);
+  }finally{
+    const files=new Set((await ffmpeg.listDir('/')).map(entry=>entry.name));
+    for(const name of [inputName,outputName])if(files.has(name))await ffmpeg.deleteFile(name);
+  }
   completed++;
   $('filelist').insertAdjacentHTML('beforeend',`<div class="fileitem"><span>${index+1}/${total} · ${file.name.replace(/[&<>"]/g,'')}</span><b class="good">Downloaded</b></div>`);
 }
 $('start').onclick = async () => {
   const logo=$('logo').files[0], files=[...$('videos').files];
   if(!logo || !files.length){$('status').textContent='Please choose one logo video and at least one input video.';return;}
-  const settings={size:Number($('size').value),top:Number($('top').value),right:Number($('right').value),key:$('key').value.trim()};
-  if(!settings.key || ![settings.size,settings.top,settings.right].every(Number.isFinite) || settings.size<5 || settings.size>50 || settings.top<0 || settings.top>40 || settings.right<0 || settings.right>40){$('status').textContent='Check the logo settings. Values are outside allowed ranges.';return;}
-  $('start').disabled=true; $('stop').disabled=false; stopRequested=false; completed=0; $('filelist').innerHTML='';
+  const settings={...geometry,key:$('key').value.trim()};
+  if(!/^0x[\da-f]{6}$/i.test(settings.key)){ $('status').textContent='Enter the green-screen colour as a hex value, such as 0x00FF00.';return;}
+  if(batchMetadata.length!==files.length){$('status').textContent='Wait for video dimensions to finish loading before processing.';return;}
+  processing=true;activeGesture=null;$('start').disabled=true;$('stop').disabled=false;$('logo').disabled=true;$('videos').disabled=true;stopRequested=false;completed=0;$('filelist').innerHTML='';$('bar').style.width='0%';
   try{
     await loadEngine();
     for(let i=0;i<files.length;i++){
       if(stopRequested) break;
+      currentIndex=i+1;
       $('status').textContent=`Processing ${i+1} of ${files.length}: ${files[i].name}`;
       $('bar').style.width='0%';
       await processOne(files[i],logo,i,files.length,settings);
@@ -135,8 +274,57 @@ $('start').onclick = async () => {
     $('status').textContent=`Finished: ${completed} of ${files.length} videos downloaded.${stopRequested?' Stopped by request.':''}`;
    
   }catch(err){$('status').textContent='Processing error: '+(err?.message||String(err))+'\nTry fewer/smaller videos or another browser.';}
-  finally{$('start').disabled=false;$('stop').disabled=true;}
+  finally{
+    if(loaded){
+      try{
+        const files=await ffmpeg.listDir('/');
+        if(files.some(entry=>entry.name==='logo_source.mp4'))await ffmpeg.deleteFile('logo_source.mp4');
+      }catch(err){$('status').textContent+=`\nCleanup error: ${err?.message||String(err)}`;}
+    }
+    processing=false;$('start').disabled=false;$('stop').disabled=true;$('logo').disabled=false;$('videos').disabled=false;
+  }
 };
+function pointerDown(event,mode,corner=''){
+  if(!previewReady||processing)return;
+  event.preventDefault();event.stopPropagation();
+  const target=event.currentTarget,rect=$('preview-stage').getBoundingClientRect();
+  try{target.setPointerCapture(event.pointerId);}catch{}
+  activeGesture={pointerId:event.pointerId,target,mode,corner,startX:event.clientX,startY:event.clientY,rect,
+    geometry:{...geometry},height:geometry.width*previewAspect/logoAspect};
+}
+$('logo-box').addEventListener('pointerdown',event=>{
+  if(event.target.closest('.logo-handle'))return;
+  pointerDown(event,'move');
+});
+document.querySelectorAll('.logo-handle').forEach(handle=>handle.addEventListener('pointerdown',event=>pointerDown(event,'resize',handle.dataset.corner)));
+window.addEventListener('pointermove',event=>{
+  const gesture=activeGesture;if(!gesture||event.pointerId!==gesture.pointerId)return;
+  const dx=(event.clientX-gesture.startX)/gesture.rect.width,dy=(event.clientY-gesture.startY)/gesture.rect.height;
+  if(gesture.mode==='move'){
+    geometry.x=clamp(gesture.geometry.x+dx,0,1-geometry.width);
+    geometry.y=clamp(gesture.geometry.y+dy,0,1-heightFraction(geometry.width));
+  }else{
+    const corner=gesture.corner,west=corner.includes('w'),north=corner.includes('n');
+    const signX=west?-1:1,signY=north?-1:1,aspect=previewAspect/logoAspect;
+    const deltaWidth=(signX*dx+signY*dy*aspect)/(1+aspect*aspect);
+    const anchorX=west?gesture.geometry.x+gesture.geometry.width:gesture.geometry.x;
+    const anchorY=north?gesture.geometry.y+gesture.height:gesture.geometry.y;
+    const maxWidth=Math.min(west?anchorX:1-anchorX,(north?anchorY:1-anchorY)*logoAspect/batchAspectLimit());
+    geometry.width=clamp(gesture.geometry.width+deltaWidth,Math.min(0.02,maxWidth),maxWidth);
+    geometry.x=west?anchorX-geometry.width:anchorX;
+    const resizedHeight=geometry.width*previewAspect/logoAspect;
+    geometry.y=north?anchorY-resizedHeight:anchorY;
+  }
+  updateSelection();
+});
+function endGesture(event){
+  const gesture=activeGesture;if(!gesture||event.pointerId!==gesture.pointerId)return;
+  try{gesture.target.releasePointerCapture(event.pointerId);}catch{}
+  activeGesture=null;
+  updateSelection();
+  if(previewReady)drawPreview();
+}
+window.addEventListener('pointerup',endGesture);window.addEventListener('pointercancel',endGesture);
 // Each completed video is downloaded immediately to avoid keeping an entire batch in phone memory.</script>
 </body>
 </html>

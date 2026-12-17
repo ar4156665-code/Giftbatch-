@@ -2,6 +2,7 @@ GiftBatch Video Logo Maker
 
 WHAT THIS IS
 - A browser-based batch video logo tool.
+- Position and resize the logo directly on a video preview by dragging it or its corner handles.
 - Videos are processed locally in the visitor's browser using FFmpeg WebAssembly.
 - No video upload/processing server is used.
 
