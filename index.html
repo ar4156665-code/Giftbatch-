@@ -90,10 +90,9 @@ async function loadEngine(){
   ffmpeg = new FFmpeg();
   ffmpeg.on('log', ({message}) => { if(message && /error/i.test(message)) $('status').textContent=message.slice(-500); });
   ffmpeg.on('progress', ({progress}) => { if(Number.isFinite(progress)) $('bar').style.width=Math.max(0,Math.min(100,progress*100))+'%'; });
-  const ffmpegBase='https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist/esm';
   const coreBase='https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/umd';
   await ffmpeg.load({
-    classWorkerURL: await toBlobURL(`${ffmpegBase}/worker.js`,'text/javascript'),
+    classWorkerURL: new URL('./vendor/ffmpeg/worker.js', import.meta.url).href,
     coreURL: await toBlobURL(`${coreBase}/ffmpeg-core.js`,'text/javascript'),
     wasmURL: await toBlobURL(`${coreBase}/ffmpeg-core.wasm`,'application/wasm')
   });
