@@ -98,13 +98,20 @@
 import { FFmpeg } from 'https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist/esm/index.js';
 
 const $ = id => document.getElementById(id);
-const ACCESS_PASSWORD = 'CHANGE-ME-1234'; // Change this before publishing. This is a simple shared gate, not secure authentication.
-$('unlock').onclick = () => {
-  if ($('pass').value === ACCESS_PASSWORD) {
-    $('lock').classList.add('hidden'); $('app').classList.remove('hidden');
-    restoreJob().catch(err=>{$('status').textContent=`Could not restore saved progress: ${err.message||err}`;});
+const ACCESS_PASSWORD_SHA256 = 'f170772f79bde0dbee4c31445569830cae925c0872360eca37150cb416e19493';
+$('unlock').onclick = async () => {
+  try{
+    const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode($('pass').value));
+    const enteredHash=Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
+    if(enteredHash===ACCESS_PASSWORD_SHA256){
+      $('lock').classList.add('hidden'); $('app').classList.remove('hidden');
+      $('lockmsg').textContent='';
+      restoreJob().catch(err=>{$('status').textContent=`Could not restore saved progress: ${err.message||err}`;});
+    }
+    else $('lockmsg').textContent = 'Incorrect password.';
+  }catch{
+    $('lockmsg').textContent='Password verification is unavailable in this browser.';
   }
-  else $('lockmsg').textContent = 'Incorrect password.';
 };
 $('pass').addEventListener('keydown', e => { if(e.key === 'Enter') $('unlock').click(); });
 
@@ -484,13 +491,28 @@ async function prepareLogo(logo){
     console.info('[GiftBatch] logo preparation timings', performanceReport.logoPreparation);
   }
 }
+async function writeInputFile(file,inputName,timings){
+  const inputData=await measureProcessingStage(timings,'inputReadMs',()=>file.arrayBuffer());
+  await measureProcessingStage(timings,'inputWriteMs',()=>runFfmpegStage(
+    `writeFile("${inputName}")`,
+    ()=>ffmpeg.writeFile(inputName,new Uint8Array(inputData)),
+    inputName
+  ));
+}
+async function readOutputBlob(outputName,timings){
+  const data=await measureProcessingStage(timings,'outputReadMs',()=>runFfmpegStage(
+    `readFile("${outputName}")`,
+    ()=>ffmpeg.readFile(outputName),
+    outputName
+  ));
+  return measureProcessingStage(timings,'blobCreateMs',()=>new Blob([data],{type:'video/mp4'}));
+}
 async function processOne(file, index, settings){
   const inputName=`input_${index}.mp4`, logoName='logo_source.mp4', outputName=`result_${String(index+1).padStart(3,'0')}_${safeName(file.name)}`;
   const timings={},started=performance.now();
   let processingError=null,outputBytes=0;
   try{
-    const inputData=new Uint8Array(await measureProcessingStage(timings,'inputReadMs',()=>file.arrayBuffer()));
-    await measureProcessingStage(timings,'inputWriteMs',()=>runFfmpegStage(`writeFile("${inputName}")`,()=>ffmpeg.writeFile(inputName,inputData),inputName));
+    await writeInputFile(file,inputName,timings);
     const filter=`[0:v]chromakey=${settings.key}:0.25:0.08,format=rgba[lg];[lg][1:v]scale2ref=w=main_w*${settings.width}:h=-1[logo][base];[base][logo]overlay=x=round(min(main_w*${settings.x}\\,main_w-overlay_w)):y=round(min(main_h*${settings.y}\\,main_h-overlay_h)):shortest=1[v]`;
     const args=['-hide_banner','-nostdin','-stream_loop','-1','-i',logoName,'-i',inputName,'-filter_complex',filter,'-map','[v]','-map','1:a?','-c:v','libx264','-preset','ultrafast','-crf',String(settings.quality),'-pix_fmt','yuv420p','-c:a','copy','-shortest',outputName];
     const outputArgument=args[args.length-1];
@@ -506,25 +528,18 @@ async function processOne(file, index, settings){
         {cause:error}
       );
     }
-    const outputFiles=await measureProcessingStage(timings,'outputCheckMs',()=>runFfmpegStage(
-      `listDir("/") after exec("${outputArgument}")`,
-      ()=>ffmpeg.listDir('/')
-    ));
-    const outputExists=outputFiles.some(entry=>entry.name===outputArgument);
-    if(exitCode!==0||!outputExists){
-      const result=exitCode===0?'returned exit code 0 but did not create the output file':`returned exit code ${exitCode}`;
+    if(exitCode!==0){
       throw new Error(
-        `FFmpeg encoding failed: ${result}.\nFFmpeg output argument: "${outputArgument}"\nExpected output filename: "${outputName}"\nOutput file exists: ${outputExists?'yes':'no'}\nFFmpeg logs/stderr:\n${capturedFfmpegLogs()}`
+        `FFmpeg encoding failed: returned exit code ${exitCode}.\nFFmpeg output argument: "${outputArgument}"\nExpected output filename: "${outputName}"\nFFmpeg logs/stderr:\n${capturedFfmpegLogs()}`
       );
     }
-    const data=await measureProcessingStage(timings,'outputReadMs',()=>runFfmpegStage(`readFile("${outputArgument}")`,()=>ffmpeg.readFile(outputArgument),outputArgument));
-    const blob=await measureProcessingStage(timings,'blobCreateMs',()=>new Blob([data],{type:'video/mp4'}));
+    const blob=await readOutputBlob(outputArgument,timings);
     const record={index,name:file.name,outputName,blob};
     outputBytes=blob.size;
-    const previousCompleted=job.completed,previousIndex=job.nextIndex;
-    job.completed=[...previousCompleted,record];job.nextIndex=index+1;job.currentIndex=null;job.status='running';
+    const previousIndex=job.nextIndex;
+    job.completed.push(record);job.nextIndex=index+1;job.currentIndex=null;job.status='running';
     try{await measureProcessingStage(timings,'indexedDbSaveMs',()=>saveJob());}
-    catch(err){job.completed=previousCompleted;job.nextIndex=previousIndex;job.currentIndex=index;throw err;}
+    catch(err){job.completed.pop();job.nextIndex=previousIndex;job.currentIndex=index;throw err;}
     await measureProcessingStage(timings,'downloadAndRenderMs',async()=>{
       downloadRecord(record);renderCompleted();updateProgress(0);
     });
@@ -534,10 +549,14 @@ async function processOne(file, index, settings){
   }finally{
     const cleanupStarted=performance.now();
     try{
-      const entries=await runFfmpegStage('cleanup listDir("/")',()=>ffmpeg.listDir('/'));
-      const files=new Set(entries.map(entry=>entry.name));
-      for(const name of [inputName,outputName]){
-        if(files.has(name))await runFfmpegStage(`cleanup deleteFile("${name}")`,()=>ffmpeg.deleteFile(name),name);
+      let cleanupNames=[inputName,outputName];
+      if(processingError){
+        const entries=await runFfmpegStage('cleanup listDir("/")',()=>ffmpeg.listDir('/'));
+        const files=new Set(entries.map(entry=>entry.name));
+        cleanupNames=cleanupNames.filter(name=>files.has(name));
+      }
+      for(const name of cleanupNames){
+        await runFfmpegStage(`cleanup deleteFile("${name}")`,()=>ffmpeg.deleteFile(name),name);
       }
     }catch(cleanupError){
       if(processingError){

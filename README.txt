@@ -7,13 +7,11 @@ WHAT THIS IS
 - No video upload/processing server is used.
 
 BEFORE PUBLISHING
-1. Open index.html in a text editor.
-2. Find: const ACCESS_PASSWORD = 'CHANGE-ME-1234';
-3. Replace the example password with your own shared password.
-4. Publish the folder using GitHub Pages (free static hosting).
+1. Publish the folder using GitHub Pages (free static hosting).
+2. To change the shared access password, update its verifier in index.html before publishing.
 
 IMPORTANT PASSWORD LIMITATION
-This is a simple front-end gate, not secure authentication. Anyone who knows how to inspect the page source can discover the password. Do not use it for confidential/private content. Proper password protection requires a server-side access-control service.
+This is a simple front-end gate, not secure authentication. It can be bypassed and its password verifier can be guessed. Do not use it for confidential/private content. Proper password protection requires a server-side access-control service.
 
 PHONE / PERFORMANCE LIMITATIONS
 - FFmpeg WebAssembly is memory- and CPU-intensive on phones.
